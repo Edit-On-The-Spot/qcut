@@ -32,7 +32,6 @@ export function createVideoPreview(options: VideoPreviewOptions): Component & {
   video.className = "w-full h-full object-contain"
   video.playsInline = true
   videoWrapper.appendChild(video)
-  watchVideoPlayback(video, videoWrapper)
   container.appendChild(videoWrapper)
 
   let isPlaying = false
@@ -48,6 +47,7 @@ export function createVideoPreview(options: VideoPreviewOptions): Component & {
     controlsDiv.appendChild(controlBtn)
     container.appendChild(controlsDiv)
   }
+  watchVideoPlayback(video, videoWrapper, controlBtn)
 
   function updatePlayButton(): void {
     if (controlBtn) {

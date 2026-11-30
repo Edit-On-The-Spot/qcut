@@ -74,7 +74,6 @@ export default function createOverlayPage(): Component {
     videoEl.src = videoUrl
     videoEl.className = "w-full h-full object-contain"
     videoContainer.appendChild(videoEl)
-    watchVideoPlayback(videoEl, videoContainer)
 
     const overlayDiv = document.createElement("div")
     overlayDiv.className = "absolute pointer-events-none"
@@ -92,6 +91,7 @@ export default function createOverlayPage(): Component {
       "inline-flex items-center justify-center rounded-full border border-input bg-transparent hover:bg-accent hover:text-accent-foreground w-12 h-12"
     playBtn.innerHTML = iconSvg("Play", 20, "w-5 h-5 ml-0.5")
     controlsDiv.appendChild(playBtn)
+    watchVideoPlayback(videoEl, videoContainer, playBtn)
     content.appendChild(controlsDiv)
 
     // Settings panel
@@ -198,15 +198,24 @@ export default function createOverlayPage(): Component {
             ${iconSvg("Upload", 16, "w-4 h-4 mr-2")} Upload Overlay Image
           </label>
           <p class="text-xs text-muted-foreground mt-2">PNG recommended for transparency support</p>
+          <p class="text-sm text-red-500 mt-2 hidden" id="overlay-file-error" role="alert"></p>
         `
         imageSection.appendChild(uploadDiv)
         const fileInput = uploadDiv.querySelector("#overlay-file-input") as HTMLInputElement
-        fileInput.addEventListener("change", () => {
+        const fileError = uploadDiv.querySelector("#overlay-file-error") as HTMLElement
+        fileInput.addEventListener("change", async () => {
           const file = fileInput.files?.[0]
-          if (file) {
-            setOverlayFile(file)
-            renderControls()
+          if (!file) return
+          fileError.classList.add("hidden")
+          // accept="image/*" also admits formats the browser cannot draw (HEIC, TIFF), which showed as a broken image.
+          if (!(await canDisplayImage(file))) {
+            fileInput.value = ""
+            fileError.textContent = unsupportedImageMessage(file)
+            fileError.classList.remove("hidden")
+            return
           }
+          setOverlayFile(file)
+          renderControls()
         })
       }
       controlsEl.appendChild(imageSection)
@@ -412,4 +421,31 @@ export default function createOverlayPage(): Component {
       resizeObserver?.disconnect()
     },
   }
+}
+
+/**
+ * Resolves true when the browser can decode the image, so the preview and the
+ * ffmpeg export are not handed a file that only renders as a broken icon.
+ */
+async function canDisplayImage(file: File): Promise<boolean> {
+  const url = URL.createObjectURL(file)
+  const img = new Image()
+  img.src = url
+  try {
+    await img.decode()
+    return img.naturalWidth > 0
+  } catch {
+    return false
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** Explains why an overlay image was rejected, naming the format when it is known. */
+function unsupportedImageMessage(file: File): string {
+  const ext = file.name.includes(".") ? file.name.split(".").pop()!.toUpperCase() : ""
+  const format = ext || file.type || "this format"
+  const isHeif = /^(HEIC|HEIF)$/.test(ext) || /image\/hei[cf]/.test(file.type)
+  const hint = isHeif ? " Phone HEIC photos need converting first, or take a screenshot of the image." : ""
+  return `"${file.name}" can't be displayed: ${format} images aren't supported by this browser. Please use a PNG, JPEG or WebP image.${hint}`
 }

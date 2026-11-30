@@ -12,6 +12,8 @@ import { createThumbnailZoom } from "../lib/thumbnail-zoom"
 import { createMarkerDrag } from "../lib/marker-drag"
 import { snapTimeToFrame, formatTime, formatTimeWithCentiseconds } from "../lib/time-utils"
 
+const EMPTY_SELECTION_MESSAGE = "Start and End are on the same frame, so there is nothing to export. Move the playhead, then mark End."
+
 /**
  * Trim page for cutting video segments with visual timeline preview.
  * Features a seekable scrubber timeline with draggable start/end markers,
@@ -80,6 +82,12 @@ export default function createTrimPage(): Component {
     }
   }
 
+  /** True when the snapped range has no length, which would export a file with no frames. */
+  function isSelectionEmpty(): boolean {
+    const { start, end } = getActionConfig().params
+    return !(Number.parseFloat(String(end)) > Number.parseFloat(String(start)))
+  }
+
   function handleClearSelection(): void {
     markNotice = null
     startTimeSec = 0
@@ -131,7 +139,6 @@ export default function createTrimPage(): Component {
     videoEl.className = "w-full h-full object-contain"
     videoEl.playsInline = true
     videoWrapper.appendChild(videoEl)
-    watchVideoPlayback(videoEl, videoWrapper)
     content.appendChild(videoWrapper)
 
     // Controls row
@@ -143,6 +150,7 @@ export default function createTrimPage(): Component {
       "inline-flex items-center justify-center rounded-full border border-input bg-transparent hover:bg-accent hover:text-accent-foreground w-12 h-12"
     playBtn.innerHTML = iconSvg("Play", 20, "w-5 h-5 ml-0.5")
     playBtn.id = "trim-play-btn"
+    watchVideoPlayback(videoEl, videoWrapper, playBtn)
     controlsDiv.appendChild(playBtn)
 
     const muteBtn = document.createElement("button")
@@ -743,7 +751,7 @@ export default function createTrimPage(): Component {
             <span>End: ${formatTime(endTimeSec)}</span>
             <span>Duration: ${formatTime(Math.abs(endTimeSec - startTimeSec))}</span>
           </div>
-          ${startTimeSec === endTimeSec ? '<p class="text-yellow-600 text-xs mt-2">Warning: Single frame selected</p>' : ""}
+          ${isSelectionEmpty() ? `<p class="text-yellow-600 text-xs mt-2">${EMPTY_SELECTION_MESSAGE}</p>` : ""}
           ${markNotice ? `<p id="trim-mark-notice" role="status" class="text-yellow-600 text-xs mt-2">${markNotice.text}</p>` : ""}
           <p id="trim-selection-hint" class="text-muted-foreground text-xs mt-2">Mark Start and Mark End set the selection at the playhead. Moving the playhead alone does not change the selection; drag the S and E markers to adjust it directly.</p>
         </div>
@@ -781,6 +789,7 @@ export default function createTrimPage(): Component {
       processingBtn = createProcessingButton({
         config: getActionConfig(),
         onReset: handleClearSelection,
+        disabledReason: isSelectionEmpty() ? "Mark an End after the Start to export a clip." : undefined,
       })
       activeChildren.push(processingBtn)
       procContainer.appendChild(processingBtn.element)

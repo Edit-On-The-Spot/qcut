@@ -39,10 +39,18 @@ function toUserFacingMessage(err: unknown): string {
   return "Something went wrong while processing this video. Please try again, or reload the page if it keeps happening."
 }
 
+/** What the processor is doing: copying files in, running the encoder, or reading the result out. */
+export type ProcessingStage = "preparing" | "processing" | "saving"
+
 export interface ProcessorState {
   isProcessing: boolean
   isComplete: boolean
+  /** Whole percent, 0 to 100, never decreasing within one run. */
   progress: number
+  stage: ProcessingStage | null
+  /** When the user started this run, for the elapsed-time readout. */
+  runStartTimeMs: number | null
+  /** When the encoder itself started, for the ETA. */
   processingStartTimeMs: number | null
   error: string | null
   outputUrl: string | null
@@ -59,13 +67,15 @@ export class VideoProcessor {
     isProcessing: false,
     isComplete: false,
     progress: 0,
+    stage: null,
+    runStartTimeMs: null,
     processingStartTimeMs: null,
     error: null,
     outputUrl: null,
   }
 
   private listeners = new Set<ProcessorListener>()
-  private progressHandler: ((event: { progress: number }) => void) | null = null
+  private progressHandler: ((event: { progress: number; time: number }) => void) | null = null
 
   /** Returns the current processor state. */
   getState(): Readonly<ProcessorState> {
@@ -85,6 +95,13 @@ export class VideoProcessor {
   private setState(partial: Partial<ProcessorState>): void {
     Object.assign(this.state, partial)
     this.notify()
+  }
+
+  /** Raises progress to the given percent, clamped to 0..max, and never lowers it. */
+  private advanceProgress(percent: number, max = 99): void {
+    if (!Number.isFinite(percent)) return
+    const clamped = Math.max(0, Math.min(max, Math.floor(percent)))
+    if (clamped > this.state.progress) this.setState({ progress: clamped })
   }
 
   /** Returns true if FFmpeg is loaded. */
@@ -113,19 +130,28 @@ export class VideoProcessor {
       this.setState({ error: "Set the GIF end point after its start point, then try again." })
       return
     }
+    if (config.type === "trim" && !(Number.parseFloat(String(config.params.end)) > Number.parseFloat(String(config.params.start || "0")))) {
+      // ffmpeg exits 0 for "-t 0" and writes a 262-byte file with no frames, which read as a successful export.
+      this.setState({ error: "Set the end point after the start point, then try again." })
+      return
+    }
     if (!isSingleFrameExtract && !isGifWithGifenc && (!appState.ffmpeg || !appState.isFFmpegLoaded)) {
       this.setState({ error: "FFmpeg is not loaded yet. Please wait." })
       return
     }
 
     startProcessing()
+    const runStartTimeMs = performance.now()
+    const isFFmpegPath = !isSingleFrameExtract && !isGifWithGifenc
     this.setState({
       isProcessing: true,
       progress: 0,
+      stage: isFFmpegPath ? "preparing" : "processing",
+      runStartTimeMs,
       error: null,
       isComplete: false,
       outputUrl: null,
-      processingStartTimeMs: performance.now(),
+      processingStartTimeMs: isFFmpegPath ? null : runStartTimeMs,
     })
     trackProcessingStart(config.type)
 
@@ -152,7 +178,7 @@ export class VideoProcessor {
       if (typeof err === "string") restartFFmpeg()
     } finally {
       finishProcessing()
-      this.setState({ isProcessing: false })
+      this.setState({ isProcessing: false, stage: null })
     }
   }
 
@@ -238,11 +264,8 @@ export class VideoProcessor {
     const width = Number(config.params.scale) || 480
 
     const handleProgress = (p: GifProgress) => {
-      if (p.phase === "extracting") {
-        this.setState({ progress: Math.round((p.current / p.total) * 60) })
-      } else {
-        this.setState({ progress: 60 + Math.round((p.current / p.total) * 40) })
-      }
+      if (p.phase === "extracting") this.advanceProgress((p.current / p.total) * 60)
+      else this.advanceProgress(60 + (p.current / p.total) * 40)
     }
 
     const blob = await createGifWithGifenc(videoData.file, { startSec, endSec, fps, width }, handleProgress)
@@ -265,52 +288,90 @@ export class VideoProcessor {
     if (this.progressHandler) {
       ffmpeg.off("progress", this.progressHandler)
     }
-    this.progressHandler = ({ progress: prog }) => {
-      this.setState({ progress: Math.round(prog * 100) })
+    // ffmpeg.wasm's own `progress` divides by the first input's duration: N/A for concat
+    // (giving values like -23220) and the whole file for a trim. Use the output time instead.
+    let expectedOutputUs = 0
+    this.progressHandler = ({ time }) => {
+      if (expectedOutputUs > 0 && time >= 0) this.advanceProgress((time / expectedOutputUs) * 100)
     }
     ffmpeg.on("progress", this.progressHandler)
 
     log.info("Starting processing for: %s", config.type)
-    const uint8Array = await readVideoBytes()
+    const writtenFiles: string[] = []
+    try {
+      await this.runFFmpegJob(config, videoData, processingStartMs, ffmpeg, writtenFiles, (sec) => { expectedOutputUs = sec * 1e6 })
+    } finally {
+      // MEMFS lives in wasm memory, so leftover inputs and outputs shrink what the next run can use.
+      for (const name of writtenFiles) {
+        await ffmpeg.deleteFile(name).catch((err: unknown) => log.warn("Could not delete %s: %s", name, toRawMessage(err)))
+      }
+    }
+  }
+
+  private async runFFmpegJob(
+    config: ActionConfig,
+    videoData: VideoData,
+    processingStartMs: number,
+    ffmpeg: NonNullable<ReturnType<typeof getState>["ffmpeg"]>,
+    writtenFiles: string[],
+    setExpectedOutputSec: (sec: number) => void
+  ): Promise<void> {
     const inputFileName = "input.mp4"
-    await ffmpeg.writeFile(inputFileName, uint8Array)
+    // Combine reads only the clip files, and clip 0 is already this video
+    if (config.type !== "combine") {
+      await ffmpeg.writeFile(inputFileName, await readVideoBytes())
+      writtenFiles.push(inputFileName)
+    }
 
     if (config.type === "merge") {
       const audioFile = config.params.audioFile as File | undefined
       if (!audioFile) throw new Error("Select an audio file to merge before processing.")
       await ffmpeg.writeFile("audio.input", new Uint8Array(await audioFile.arrayBuffer()))
+      writtenFiles.push("audio.input")
     }
 
     if (config.type === "combine") {
       const clips = config.params.clips as File[] | undefined
       if (!clips || clips.length < 2) throw new Error("Add at least two clips to combine before processing.")
       const clipNames: string[] = []
+      let totalSec = 0
       for (let i = 0; i < clips.length; i++) {
         const ext = clips[i].name.split(".").pop()
         const name = `clip_${i}${ext ? `.${ext}` : ""}`
+        totalSec += await probeDurationSec(clips[i])
         await ffmpeg.writeFile(name, new Uint8Array(await clips[i].arrayBuffer()))
+        writtenFiles.push(name)
         clipNames.push(name)
       }
+      // NaN when any clip's duration is unknown, which leaves progress indeterminate
+      setExpectedOutputSec(totalSec)
       await ffmpeg.writeFile("concat.txt", new TextEncoder().encode(clipNames.map((n) => `file '${n}'`).join("\n")))
+      writtenFiles.push("concat.txt")
     }
 
     if (config.type === "overlay" && config.params.overlayFile) {
       await ffmpeg.writeFile("overlay.png", new Uint8Array(await (config.params.overlayFile as File).arrayBuffer()))
+      writtenFiles.push("overlay.png")
     }
 
     const outputExt = this.getOutputExtension(config)
     const outputFileName = `output.${outputExt}`
     const args = buildFFmpegArgs(config, inputFileName, outputFileName, videoData.duration)
+    if (config.type !== "combine") setExpectedOutputSec(expectedOutputSec(config, videoData.duration))
+    const isMultiFrame = config.type === "frame-extract" && config.params.mode !== "single"
+    if (!isMultiFrame) writtenFiles.push(outputFileName)
 
     log.info("Running FFmpeg with args: %o", args)
+    this.setState({ stage: "processing", processingStartTimeMs: performance.now() })
     const exitCode = await ffmpeg.exec(args)
     if (exitCode !== 0) {
       log.error("FFmpeg exited with code %d", exitCode)
       throw new Error("This video couldn't be processed with these settings. Its format or codec may not be supported here, so try converting it to an H.264 MP4 first.")
     }
 
+    this.setState({ stage: "saving" })
     let url: string
-    if (config.type === "frame-extract" && config.params.mode !== "single") {
+    if (isMultiFrame) {
       const format = String(config.params.format || "png")
       const entries = await ffmpeg.listDir("/")
       const frameFiles = entries
@@ -318,6 +379,7 @@ export class VideoProcessor {
         .map((e) => e.name)
         .filter((n: string) => n.startsWith("frame_") && n.endsWith(`.${format}`))
         .sort()
+      writtenFiles.push(...frameFiles)
       if (frameFiles.length === 0) throw new Error("No frames were generated.")
 
       const zip = new JSZip()
@@ -327,7 +389,12 @@ export class VideoProcessor {
       }
       url = URL.createObjectURL(await zip.generateAsync({ type: "blob" }))
     } else {
-      const outputData = await ffmpeg.readFile(outputFileName)
+      const outputData = await ffmpeg.readFile(outputFileName).catch((err: unknown) => {
+        log.error("Reading %s failed: %s", outputFileName, toRawMessage(err))
+        return null
+      })
+      // A missing or empty output means ffmpeg wrote nothing, so report it instead of "Complete!"
+      if (!outputData || outputData.length === 0) throw new Error(emptyOutputMessage(config))
       const blobData = outputData instanceof Uint8Array ? outputData.slice().buffer : outputData
       url = URL.createObjectURL(new Blob([blobData], { type: this.getMimeType(outputExt) }))
     }
@@ -358,7 +425,7 @@ export class VideoProcessor {
     }
     this.revokeOutputUrl()
     finishProcessing()
-    this.setState({ isComplete: false, progress: 0, outputUrl: null, error: null, processingStartTimeMs: null })
+    this.setState({ isComplete: false, progress: 0, stage: null, runStartTimeMs: null, outputUrl: null, error: null, processingStartTimeMs: null })
   }
 
   private triggerDownload(url: string, filename: string): void {
@@ -394,6 +461,38 @@ export class VideoProcessor {
     }
     return map[ext] || "application/octet-stream"
   }
+}
+
+/** Explains an ffmpeg run that exited cleanly but produced no output bytes. */
+function emptyOutputMessage(config: ActionConfig): string {
+  if (config.type === "combine") {
+    return "Combining finished but produced no video. The clips may use different formats, resolutions or codecs. Convert them all to the same format, then try again."
+  }
+  return "Processing finished but produced an empty file. Check your settings and try again."
+}
+
+/** Seconds of output the job should write, used to turn ffmpeg's output time into a percent. */
+function expectedOutputSec(config: ActionConfig, durationSec: number | undefined): number {
+  const startSec = Number.parseFloat(String(config.params.start || "0"))
+  switch (config.type) {
+    case "trim": return Number.parseFloat(String(config.params.end || String(durationSec || 0))) - startSec
+    case "gif": return Number.parseFloat(String(config.params.end || "3")) - startSec
+    default: return durationSec || 0
+  }
+}
+
+/** Reads a media file's duration from its metadata, or NaN when the browser can't tell. */
+function probeDurationSec(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const video = document.createElement("video")
+    video.preload = "metadata"
+    const done = (sec: number) => { clearTimeout(timeout); URL.revokeObjectURL(url); video.removeAttribute("src"); resolve(sec) }
+    const timeout = setTimeout(() => done(Number.NaN), 10000)
+    video.addEventListener("loadedmetadata", () => done(Number.isFinite(video.duration) ? video.duration : Number.NaN), { once: true })
+    video.addEventListener("error", () => done(Number.NaN), { once: true })
+    video.src = url
+  })
 }
 
 /** Builds FFmpeg command-line arguments for a given action config. */
