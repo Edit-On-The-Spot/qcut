@@ -38,7 +38,7 @@ export default function createContactPage(): Component {
 
             <div class="space-y-2">
               <label for="contact-email" class="text-sm font-medium leading-none">Email</label>
-              <input id="contact-email" name="email" type="email" placeholder="your.email@example.com" required maxlength="254"
+              <input id="contact-email" name="email" type="email" placeholder="your.email@example.com" required maxlength="254" pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+"
                 class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50" />
               <p class="text-sm text-red-500 hidden" data-error="email"></p>
             </div>
@@ -91,13 +91,20 @@ export default function createContactPage(): Component {
       message = `Must be ${input.maxLength} characters or less`
     } else if (input.validity.valueMissing) {
       message = "This field is required"
-    } else if (input.validity.typeMismatch && input.type === "email") {
+    } else if ((input.validity.typeMismatch || input.validity.patternMismatch) && input.type === "email") {
       message = "Please enter a valid email address"
     }
 
     errorEl.textContent = message
     errorEl.classList.remove("hidden")
     return false
+  }
+
+  /** Shows a failure line in the status area under the form. */
+  function showError(text: string): void {
+    statusDiv.className = "p-4 rounded-md bg-red-50 text-red-800 border border-red-200 dark:bg-red-950 dark:text-red-200 dark:border-red-800"
+    statusDiv.textContent = text
+    statusDiv.classList.remove("hidden")
   }
 
   // Live validation on blur
@@ -120,7 +127,19 @@ export default function createContactPage(): Component {
     inputs.forEach((input) => {
       if (!validateField(input)) isValid = false
     })
-    if (!isValid) return
+    if (!isValid) {
+      statusDiv.classList.add("hidden")
+      return
+    }
+
+    // Read values before disabling: FormData skips disabled controls, which sent every field as null.
+    const formData = new FormData(form)
+    const data = {
+      name: formData.get("name"),
+      email: formData.get("email"),
+      subject: formData.get("subject"),
+      message: formData.get("message"),
+    }
 
     // Disable form
     submitBtn.disabled = true
@@ -134,22 +153,21 @@ export default function createContactPage(): Component {
         throw new Error("Contact form is not configured")
       }
 
-      const formData = new FormData(form)
-      const data = {
-        name: formData.get("name"),
-        email: formData.get("email"),
-        subject: formData.get("subject"),
-        message: formData.get("message"),
-      }
-
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
       })
 
+      if (response.status === 400) {
+        // The API's 400 messages (e.g. "Invalid email format") tell the user what to fix.
+        const body = (await response.json().catch(() => null)) as { error?: string } | null
+        console.error("Contact form rejected:", body)
+        showError(body?.error ? `${body.error}. Please check and try again.` : "Failed to send message. Please check your details and try again.")
+        return
+      }
       if (!response.ok) {
-        throw new Error("Failed to send message")
+        throw new Error(`Contact API returned HTTP ${response.status}`)
       }
 
       statusDiv.className = "p-4 rounded-md bg-green-50 text-green-800 border border-green-200 dark:bg-green-950 dark:text-green-200 dark:border-green-800"
@@ -157,9 +175,7 @@ export default function createContactPage(): Component {
       statusDiv.classList.remove("hidden")
       form.reset()
     } catch (error) {
-      statusDiv.className = "p-4 rounded-md bg-red-50 text-red-800 border border-red-200 dark:bg-red-950 dark:text-red-200 dark:border-red-800"
-      statusDiv.textContent = "Failed to send message. Please try again later."
-      statusDiv.classList.remove("hidden")
+      showError("Failed to send message. Please try again later.")
       console.error("Contact form error:", error)
     } finally {
       submitBtn.disabled = false
