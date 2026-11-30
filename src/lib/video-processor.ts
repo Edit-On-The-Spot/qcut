@@ -130,6 +130,11 @@ export class VideoProcessor {
       this.setState({ error: "Set the GIF end point after its start point, then try again." })
       return
     }
+    if (config.type === "trim" && !(Number.parseFloat(String(config.params.end)) > Number.parseFloat(String(config.params.start || "0")))) {
+      // ffmpeg exits 0 for "-t 0" and writes a 262-byte file with no frames, which read as a successful export.
+      this.setState({ error: "Set the end point after the start point, then try again." })
+      return
+    }
     if (!isSingleFrameExtract && !isGifWithGifenc && (!appState.ffmpeg || !appState.isFFmpegLoaded)) {
       this.setState({ error: "FFmpeg is not loaded yet. Please wait." })
       return
