@@ -51,7 +51,7 @@ export default function createMergePage(): Component {
     pageHeader.className = "space-y-2"
     pageHeader.innerHTML = `
       <h3 class="text-2xl font-semibold">Merge Audio with Video</h3>
-      <p class="text-muted-foreground">Combine your video file with a separate audio track</p>
+      <p class="text-muted-foreground">Add a separate audio track to your video</p>
     `
     content.appendChild(pageHeader)
 
