@@ -102,7 +102,7 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
     if (ps.isComplete) {
       container.innerHTML = `
         <div class="space-y-3">
-          <div class="flex items-center gap-2 text-accent text-sm">
+          <div id="pb-complete" role="status" class="flex items-center gap-2 text-green-800 dark:text-green-400 text-sm">
             ${iconSvg("CheckCircle2", 16, "w-4 h-4")}
             <span>Complete! File downloaded.</span>
           </div>
