@@ -1,6 +1,7 @@
 import type { FFmpeg } from "@ffmpeg/ffmpeg"
 import type { VideoData } from "./types"
 import { createLogger } from "./lib/logger"
+import { downloadFFmpegWasm, FFMPEG_CORE_JS_URL, FFMPEG_CORE_WASM_BYTES } from "./lib/ffmpeg-core"
 
 const log = createLogger("store")
 
@@ -19,6 +20,8 @@ const state = {
   ffmpeg: null as FFmpeg | null,
   isFFmpegLoaded: false,
   ffmpegMessage: "",
+  ffmpegLoadedBytes: 0,
+  ffmpegLoadError: null as string | null,
   thumbnailCache: new Map<string, string>(),
   isProcessing: false,
   processingAbortController: null as AbortController | null,
@@ -157,29 +160,44 @@ export async function loadFFmpeg(): Promise<void> {
     return
   }
 
-  setState({ ffmpegMessage: "Loading Qcut..." })
+  setState({ ffmpegMessage: "Loading Qcut...", ffmpegLoadedBytes: 0, ffmpegLoadError: null })
   log.info("Starting FFmpeg load")
 
   ffmpegLoadPromise = (async () => {
-    const { FFmpeg } = await import("@ffmpeg/ffmpeg")
-    const instance = new FFmpeg()
-    instance.on("log", ({ message }) => {
-      log.debug("FFmpeg: %s", message)
-    })
-    await instance.load()
-    setState({
-      ffmpeg: instance,
-      isFFmpegLoaded: true,
-      ffmpegMessage: "FFmpeg loaded successfully!",
-    })
-    log.info("FFmpeg loaded successfully")
+    // Notify only on whole-percent steps; every store change re-renders subscribed pages
+    let lastNotifiedPercent = -1
+    const onProgress = (loadedBytes: number): void => {
+      const percent = Math.floor((loadedBytes / FFMPEG_CORE_WASM_BYTES) * 100)
+      if (percent === lastNotifiedPercent) return
+      lastNotifiedPercent = percent
+      setState({ ffmpegLoadedBytes: loadedBytes })
+    }
+    const [{ FFmpeg }, wasmURL] = await Promise.all([import("@ffmpeg/ffmpeg"), downloadFFmpegWasm(onProgress)])
+    try {
+      const instance = new FFmpeg()
+      instance.on("log", ({ message }) => {
+        log.debug("FFmpeg: %s", message)
+      })
+      await instance.load({ coreURL: FFMPEG_CORE_JS_URL, wasmURL })
+      setState({
+        ffmpeg: instance,
+        isFFmpegLoaded: true,
+        ffmpegMessage: "FFmpeg loaded successfully!",
+      })
+      log.info("FFmpeg loaded successfully")
+    } finally {
+      URL.revokeObjectURL(wasmURL)
+    }
   })()
 
   try {
     await ffmpegLoadPromise
   } catch (error) {
     ffmpegLoadPromise = null
-    setState({ ffmpegMessage: `Error loading FFmpeg: ${(error as Error).message}` })
+    setState({
+      ffmpegMessage: `Error loading FFmpeg: ${(error as Error).message}`,
+      ffmpegLoadError: "The video engine could not be downloaded. Check your connection, then try again.",
+    })
     log.error("FFmpeg loading error:", error)
     throw error
   }
