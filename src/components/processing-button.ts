@@ -27,6 +27,11 @@ function formatWallClockTime(date: Date): string {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 }
 
+/** Wall-clock time with seconds, so each Download Again click visibly changes the status line. */
+function formatWallClockTimeWithSeconds(date: Date): string {
+  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })
+}
+
 interface ProcessingButtonOptions {
   config: ActionConfig
   onReset?: () => void
@@ -42,6 +47,8 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
   const container = document.createElement("div")
   const processor = new VideoProcessor()
   let etaInterval: ReturnType<typeof setInterval> | null = null
+  /** Result of the last Download Again click, shown in place of the completion line until the next run. */
+  let redownloadResult: { text: string; isError: boolean } | null = null
 
   const storeUnsub = subscribe(() => render())
 
@@ -100,11 +107,14 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
     }
 
     if (ps.isComplete) {
+      const statusClass = redownloadResult?.isError ? "text-destructive" : "text-green-800 dark:text-green-400"
+      const statusIcon = redownloadResult?.isError ? "AlertTriangle" : "CheckCircle2"
+      const statusText = redownloadResult?.text ?? "Complete! File downloaded."
       container.innerHTML = `
         <div class="space-y-3">
-          <div id="pb-complete" role="status" class="flex items-center gap-2 text-green-800 dark:text-green-400 text-sm">
-            ${iconSvg("CheckCircle2", 16, "w-4 h-4")}
-            <span>Complete! File downloaded.</span>
+          <div id="pb-complete" role="status" class="flex items-center gap-2 ${statusClass} text-sm">
+            ${iconSvg(statusIcon, 16, "w-4 h-4 shrink-0")}
+            <span>${statusText}</span>
           </div>
           <div class="flex gap-3">
             <button id="pb-download" class="inline-flex items-center justify-center rounded-md text-sm font-medium border border-input bg-background hover:bg-accent hover:text-accent-foreground h-10 px-4 py-2 flex-1">
@@ -116,8 +126,14 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
           </div>
         </div>
       `
-      container.querySelector("#pb-download")?.addEventListener("click", () => processor.download(options.config))
+      container.querySelector("#pb-download")?.addEventListener("click", () => {
+        redownloadResult = processor.download(options.config)
+          ? { text: `Downloaded again at ${formatWallClockTimeWithSeconds(new Date())}. Check your browser's downloads.`, isError: false }
+          : { text: "This file is no longer available. Click Start Over and process the video again.", isError: true }
+        render()
+      })
       container.querySelector("#pb-reset")?.addEventListener("click", () => {
+        redownloadResult = null
         processor.reset()
         if (options.onReset) options.onReset()
         else resetVideo()
@@ -140,6 +156,7 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
       </button>
     `
     container.querySelector("#pb-process")?.addEventListener("click", async () => {
+      redownloadResult = null
       await processor.process(options.config)
       render()
     })
