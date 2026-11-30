@@ -9,6 +9,10 @@ import { watchVideoPlayback, playVideo } from "../lib/video-playback"
 import { createVideoFramerate } from "../lib/video-framerate"
 import { snapTimeToFrame, formatTime } from "../lib/time-utils"
 
+// Length of the selection a lone marker gets, matching the page's default GIF clip
+const DEFAULT_GIF_LENGTH_SEC = 3
+const EMPTY_SELECTION_MESSAGE = "Start and End are on the same frame, so there is nothing to export. Move the playhead, then mark End."
+
 /**
  * GIF page for converting a video segment to animated GIF.
  * Provides a video player with time selection, FPS/scale controls,
@@ -58,6 +62,12 @@ export default function createGifPage(): Component {
         scale,
       },
     }
+  }
+
+  /** True when the snapped range has no length, which would export a GIF with no frames. */
+  function isSelectionEmpty(): boolean {
+    const { start, end } = getActionConfig().params
+    return !(Number.parseFloat(String(end)) > Number.parseFloat(String(start)))
   }
 
   function handleClearSelection(): void {
@@ -197,6 +207,8 @@ export default function createGifPage(): Component {
       durationSec = videoEl.duration
       const durLabel = container.querySelector("#gif-duration-time")
       if (durLabel) durLabel.textContent = formatTime(durationSec)
+      // The default range depends on the duration, so rebuild the export config now it is known
+      updateProcessingButton()
     })
 
     videoEl.addEventListener("timeupdate", () => {
@@ -220,8 +232,9 @@ export default function createGifPage(): Component {
 
     markStartBtn.addEventListener("click", () => {
       startTimeSec = snapTime(currentTimeSec)
-      if (endTimeSec === null) {
-        endTimeSec = Math.min(startTimeSec + 3, durationSec)
+      // A start past the end would invert the range, so move the end to a default-length clip after it
+      if (endTimeSec === null || startTimeSec > endTimeSec) {
+        endTimeSec = Math.min(startTimeSec + DEFAULT_GIF_LENGTH_SEC, durationSec)
       }
       updateTimeline()
       updateSelectionInfo()
@@ -230,6 +243,10 @@ export default function createGifPage(): Component {
 
     markEndBtn.addEventListener("click", () => {
       endTimeSec = snapTime(currentTimeSec)
+      // An end before the start would invert the range, so move the start to a default-length clip before it
+      if (startTimeSec !== null && endTimeSec < startTimeSec) {
+        startTimeSec = Math.max(endTimeSec - DEFAULT_GIF_LENGTH_SEC, 0)
+      }
       updateTimeline()
       updateSelectionInfo()
       updateProcessingButton()
@@ -338,6 +355,8 @@ export default function createGifPage(): Component {
             : ""
         }
         <p class="text-muted-foreground">Re-encoding required: GIF export rebuilds frames.</p>
+        ${isSelectionEmpty() ? `<p class="text-yellow-600 text-xs mt-2">${EMPTY_SELECTION_MESSAGE}</p>` : ""}
+        <p id="gif-selection-hint" class="text-muted-foreground text-xs mt-2">Mark Start and Mark End set the selection at the playhead. Moving the playhead alone does not change the selection.</p>
       `
     } else {
       infoEl.style.display = "none"
@@ -358,6 +377,7 @@ export default function createGifPage(): Component {
     processingBtn = createProcessingButton({
       config: getActionConfig(),
       onReset: handleClearSelection,
+      disabledReason: isSelectionEmpty() ? "Mark an End after the Start to export a GIF." : undefined,
     })
     activeChildren.push(processingBtn)
     procContainer.appendChild(processingBtn.element)
