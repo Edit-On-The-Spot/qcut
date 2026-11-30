@@ -21,6 +21,8 @@ function formatWallClockTime(date: Date): string {
 interface ProcessingButtonOptions {
   config: ActionConfig
   onReset?: () => void
+  /** When set, Process & Download is disabled and this text says why. */
+  disabledReason?: string
 }
 
 /**
@@ -106,8 +108,9 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
     }
 
     // Default: Process button
-    const isDisabled = requiresFfmpeg && !isLoaded
+    const isDisabled = (requiresFfmpeg && !isLoaded) || Boolean(options.disabledReason)
     container.innerHTML = `
+      ${options.disabledReason ? `<p class="text-sm text-muted-foreground text-center mb-2">${options.disabledReason}</p>` : ""}
       <button id="pb-process" class="inline-flex items-center justify-center rounded-md text-sm font-medium bg-accent text-accent-foreground hover:bg-accent/90 h-10 px-4 py-2 w-full ${isDisabled ? "opacity-50 cursor-not-allowed" : ""}" ${isDisabled ? "disabled" : ""}>
         ${isLoaded || !requiresFfmpeg
           ? `${iconSvg("Download", 16, "w-4 h-4 mr-2")} Process & Download`
