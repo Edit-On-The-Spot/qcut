@@ -89,7 +89,7 @@ const routes: Record<string, RouteConfig> = {
   "/merge-videos-audios-online-free": {
     title: "Merge Video and Audio Online Free (No Upload)",
     description:
-      "Combine video clips and audio tracks in your browser. No upload, no watermark, and no signup required.",
+      "Add a separate audio track to your video in your browser. No upload, no watermark, and no signup required.",
     load: () => import("./pages/merge"),
   },
   "/combine-clips-for-free": {

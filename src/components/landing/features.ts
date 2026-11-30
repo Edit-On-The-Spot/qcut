@@ -44,8 +44,8 @@ const lightningFastFeatures: Feature[] = [
   },
   {
     iconName: "Layers",
-    title: "Join Clips Together",
-    shortDesc: "Combine multiple videos",
+    title: "Combine Clips",
+    shortDesc: "Join multiple videos into one",
     fullDesc: "Perfect for stitching scenes, creating compilations, or assembling presentations.",
     actionType: "combine",
   },
@@ -70,8 +70,8 @@ const smartProcessingFeatures: Feature[] = [
   {
     iconName: "Merge",
     title: "Merge Audio + Video",
-    shortDesc: "Combine separate tracks",
-    fullDesc: "Recorded audio separately? Combine it with your video track seamlessly. Great for voiceovers and dubbed content.",
+    shortDesc: "Add a separate audio track",
+    fullDesc: "Recorded audio separately? Merge it into your video. Great for voiceovers and dubbed content.",
     actionType: "merge",
   },
   {
