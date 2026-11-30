@@ -407,13 +407,14 @@ export class VideoProcessor {
     fetch(url).then((r) => r.blob()).then((b) => trackDownload(config.type, b.size / (1024 * 1024))).catch(() => trackDownload(config.type, 0))
   }
 
-  /** Triggers a file download via a temporary <a> element. */
-  download(config: ActionConfig): void {
-    if (!this.state.outputUrl) return
+  /** Downloads the finished output again. Returns false when there is no output left to download. */
+  download(config: ActionConfig): boolean {
+    if (!this.state.outputUrl) return false
     const ext = this.getOutputExtension(config)
     const videoData = getVideoData()
     const name = `${videoData?.file.name.replace(/\.[^/.]+$/, "") || "output"}_${config.type}.${ext}`
     this.triggerDownload(this.state.outputUrl, name)
+    return true
   }
 
   /** Resets processor state without resetting video. */
