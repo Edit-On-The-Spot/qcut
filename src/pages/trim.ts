@@ -48,6 +48,8 @@ export default function createTrimPage(): Component {
   let isPanning = false
   let prevZoomLevel = 0
   let videoEl: HTMLVideoElement | null = null
+  // Shown when Mark Start/End would not change anything because the marker is already at the playhead
+  let markNotice: { text: string; atSec: number } | null = null
 
   if (!getVideoData()) {
     const prompt = createVideoUploadPrompt(() => {
@@ -79,6 +81,7 @@ export default function createTrimPage(): Component {
   }
 
   function handleClearSelection(): void {
+    markNotice = null
     startTimeSec = 0
     endTimeSec = durationSec
     updateScrubberTimeline()
@@ -236,6 +239,10 @@ export default function createTrimPage(): Component {
     videoEl.addEventListener("timeupdate", () => {
       currentTimeSec = videoEl!.currentTime
       updateScrubberTimeline()
+      if (markNotice && currentTimeSec !== markNotice.atSec) {
+        markNotice = null
+        updateSelectionInfo()
+      }
     })
 
     videoEl.addEventListener("play", () => {
@@ -261,7 +268,13 @@ export default function createTrimPage(): Component {
     })
 
     markStartBtn.addEventListener("click", () => {
-      startTimeSec = snapTime(currentTimeSec)
+      const markSec = snapTime(currentTimeSec)
+      if (markSec === startTimeSec) {
+        showMarkNotice("Start")
+        return
+      }
+      markNotice = null
+      startTimeSec = markSec
       // A start past the end would invert the range, so release the end to the video end
       if (startTimeSec > endTimeSec) endTimeSec = durationSec
       updateScrubberTimeline()
@@ -272,7 +285,13 @@ export default function createTrimPage(): Component {
     })
 
     markEndBtn.addEventListener("click", () => {
-      endTimeSec = snapTime(currentTimeSec)
+      const markSec = snapTime(currentTimeSec)
+      if (markSec === endTimeSec) {
+        showMarkNotice("End")
+        return
+      }
+      markNotice = null
+      endTimeSec = markSec
       // An end before the start would invert the range, so release the start to 0
       if (endTimeSec < startTimeSec) startTimeSec = 0
       updateScrubberTimeline()
@@ -698,6 +717,18 @@ export default function createTrimPage(): Component {
     }
   }
 
+  /**
+   * Explains why Mark Start/End did nothing. Dragging a marker also seeks the playhead to it,
+   * so a following Update click would otherwise be a silent no-op.
+   */
+  function showMarkNotice(marker: "Start" | "End"): void {
+    markNotice = {
+      text: `${marker} is already at the playhead (${formatTime(currentTimeSec)}). Click the timeline or a thumbnail to move the playhead, then click again.`,
+      atSec: currentTimeSec,
+    }
+    updateSelectionInfo()
+  }
+
   function updateSelectionInfo(): void {
     const infoEl = container.querySelector("#trim-selection-info") as HTMLElement
     if (!infoEl) return
@@ -713,6 +744,8 @@ export default function createTrimPage(): Component {
             <span>Duration: ${formatTime(Math.abs(endTimeSec - startTimeSec))}</span>
           </div>
           ${startTimeSec === endTimeSec ? '<p class="text-yellow-600 text-xs mt-2">Warning: Single frame selected</p>' : ""}
+          ${markNotice ? `<p id="trim-mark-notice" role="status" class="text-yellow-600 text-xs mt-2">${markNotice.text}</p>` : ""}
+          <p id="trim-selection-hint" class="text-muted-foreground text-xs mt-2">Mark Start and Mark End set the selection at the playhead. Moving the playhead alone does not change the selection; drag the S and E markers to adjust it directly.</p>
         </div>
       `
     } else {
