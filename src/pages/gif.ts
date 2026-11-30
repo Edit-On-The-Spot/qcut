@@ -108,7 +108,6 @@ export default function createGifPage(): Component {
     videoEl.src = urlResult.url
     videoEl.className = "w-full h-full object-contain"
     videoWrapper.appendChild(videoEl)
-    watchVideoPlayback(videoEl, videoWrapper)
     content.appendChild(videoWrapper)
 
     // Controls: play/pause, mark start, mark end
@@ -120,6 +119,7 @@ export default function createGifPage(): Component {
       "inline-flex items-center justify-center rounded-full border border-input bg-transparent hover:bg-accent hover:text-accent-foreground w-12 h-12"
     playBtn.innerHTML = iconSvg("Play", 20, "w-5 h-5 ml-0.5")
     controlsDiv.appendChild(playBtn)
+    watchVideoPlayback(videoEl, videoWrapper, playBtn)
 
     const markStartBtn = document.createElement("button")
     markStartBtn.className =

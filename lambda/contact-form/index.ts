@@ -124,12 +124,13 @@ export const handler = async (event: LambdaEvent): Promise<LambdaResponse> => {
     }
 
     // Validate required fields
-    if (!data.name || !data.email || !data.subject || !data.message) {
+    const missingFields = (["name", "email", "subject", "message"] as const).filter((field) => !data[field]);
+    if (missingFields.length > 0) {
       return {
         statusCode: 400,
         headers,
         body: JSON.stringify({
-          error: "Missing required fields",
+          error: `Missing required fields: ${missingFields.join(", ")}`,
         }),
       };
     }
