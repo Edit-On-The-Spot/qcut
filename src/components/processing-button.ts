@@ -54,31 +54,41 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
     }
 
     if (ps.isProcessing) {
-      let etaHtml = ""
-      if (ps.processingStartTimeMs && ps.progress > 0 && ps.progress < 100) {
-        const elapsedMs = performance.now() - ps.processingStartTimeMs
-        const estimatedTotalMs = elapsedMs / (ps.progress / 100)
-        const remainingMs = Math.max(0, estimatedTotalMs - elapsedMs)
+      const now = performance.now()
+      const progress = Math.max(0, Math.min(100, Math.round(ps.progress)))
+      const isEncoding = ps.stage === "processing"
+      const hasProgress = isEncoding && progress > 0
+      const label = ps.stage === "preparing" ? "Preparing video..." : ps.stage === "saving" ? "Saving file..." : hasProgress ? `Processing... ${progress}%` : "Processing..."
+      const elapsedText = ps.runStartTimeMs ? `${formatDuration(now - ps.runStartTimeMs)} elapsed` : ""
+      let statusText = elapsedText
+      if (hasProgress && ps.processingStartTimeMs && progress < 100) {
+        const encodeElapsedMs = now - ps.processingStartTimeMs
+        const remainingMs = Math.max(0, encodeElapsedMs / (progress / 100) - encodeElapsedMs)
         const completionTime = new Date(Date.now() + remainingMs)
-        etaHtml = `<div class="text-sm text-muted-foreground text-center">${formatDuration(remainingMs)} remaining · Done by ${formatWallClockTime(completionTime)}</div>`
+        statusText = `${formatDuration(remainingMs)} remaining · Done by ${formatWallClockTime(completionTime)}`
+      } else if (ps.stage === "preparing") {
+        statusText = `Loading the video into the editor · ${elapsedText}`
       }
+      // Without a percent, a full pulsing bar says "working" rather than a bar stuck at 0%
+      const barHtml = hasProgress
+        ? `<div class="h-full bg-accent transition-all duration-300" style="width:${progress}%"></div>`
+        : `<div class="h-full w-full bg-accent/60 animate-pulse"></div>`
 
       container.innerHTML = `
         <div class="space-y-3">
           <button disabled class="inline-flex items-center justify-center rounded-md text-sm font-medium bg-accent text-accent-foreground h-10 px-4 py-2 w-full opacity-80 cursor-not-allowed">
-            ${iconSvg("Loader2", 16, "w-4 h-4 mr-2 animate-spin")} Processing... ${ps.progress}%
+            ${iconSvg("Loader2", 16, "w-4 h-4 mr-2 animate-spin")} ${label}
           </button>
-          <div class="h-2 bg-secondary rounded-full overflow-hidden">
-            <div class="h-full bg-accent transition-all duration-300" style="width:${ps.progress}%"></div>
+          <div class="h-2 bg-secondary rounded-full overflow-hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" ${hasProgress ? `aria-valuenow="${progress}"` : ""}>
+            ${barHtml}
           </div>
-          ${etaHtml}
+          <div class="text-sm text-muted-foreground text-center">${statusText}</div>
         </div>
       `
       return
     }
 
     if (ps.isComplete) {
-      if (etaInterval) { clearInterval(etaInterval); etaInterval = null }
       container.innerHTML = `
         <div class="space-y-3">
           <div class="flex items-center gap-2 text-accent text-sm">
@@ -127,7 +137,7 @@ export function createProcessingButton(options: ProcessingButtonOptions): Compon
   // Initial render
   render()
 
-  // Update ETA periodically during processing
+  // Refresh the elapsed time and ETA every second while processing
   etaInterval = setInterval(() => {
     if (processor.getState().isProcessing) render()
   }, 1000)
