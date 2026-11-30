@@ -1,5 +1,5 @@
 import type { RouteConfig, Component, PageModule } from "./types"
-import { getState, cancelProcessing } from "./store"
+import { getState, getVideoData, cancelProcessing } from "./store"
 import { trackPageView } from "./lib/analytics"
 import { createLogger } from "./lib/logger"
 
@@ -164,9 +164,11 @@ const LEAVE_PROCESSING_PROMPT =
  * Reloads the page once when a lazy page chunk fails to download. A tab opened
  * before a deploy, or one that hit a network blip, needs a fresh index.html to
  * fetch the chunk again. Returns false when this path already had its reload,
- * so a persistent failure shows the error UI instead of looping.
+ * so a persistent failure shows the error UI instead of looping. Also returns
+ * false while a video is loaded, since it lives only in memory and a reload drops it.
  */
 function reloadOnceForChunkError(path: string): boolean {
+  if (getVideoData()) return false
   try {
     if (sessionStorage.getItem(CHUNK_RELOAD_KEY) === path) return false
     sessionStorage.setItem(CHUNK_RELOAD_KEY, path)
@@ -200,6 +202,7 @@ function renderRouteError(container: HTMLElement): void {
   container.innerHTML = `
     <div class="flex flex-col items-center justify-center min-h-[60vh] gap-4 text-center">
       <p class="text-muted-foreground">Failed to load page.</p>
+      ${getVideoData() ? `<p id="route-reload-warning" class="text-sm text-muted-foreground">Reload page clears your loaded video. Go back to keep working on it with another tool.</p>` : ""}
       <div class="flex gap-3">
         <button id="route-reload" class="inline-flex items-center justify-center rounded-md text-sm font-medium bg-accent text-accent-foreground hover:bg-accent/90 h-10 px-4 py-2">Reload page</button>
         <a href="/" data-link class="inline-flex items-center justify-center rounded-md text-sm font-medium border border-input bg-background hover:bg-accent hover:text-accent-foreground h-10 px-4 py-2">Go home</a>
